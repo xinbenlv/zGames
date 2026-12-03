@@ -179,6 +179,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { CSM } from 'three/addons/csm/CSM.js';
 /* ============================== 基础工具 ============================== */
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -823,10 +825,10 @@ function mergeChildren(group) {
   return group;
 }
 // 侧面轮廓（u 向前，v 向上）挤出成厚度 w 的零件，结果朝向：枪口指向 -z，宽度沿 x
-function sideExtrude(pts, w, bevel = .003, curveSeg = 6) {
+function sideExtrude(pts, w, bevel = .003, curveSeg = 6, bevelSeg = 2) {
   const s = new THREE.Shape(); s.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i++) { const p = pts[i]; if (p.length === 4) s.quadraticCurveTo(p[0], p[1], p[2], p[3]); else s.lineTo(p[0], p[1]); }
-  const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(.0005, w - bevel * 2), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: curveSeg });
+  const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(.0005, w - bevel * 2), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: bevelSeg, curveSegments: curveSeg });
   g.translate(0, 0, -(w - bevel * 2) / 2); g.rotateY(Math.PI / 2); g.computeVertexNormals(); return g;
 }
 function cylZ(r0, r1, len, seg = 16) { const g = new THREE.CylinderGeometry(r1, r0, len, seg); g.rotateX(-Math.PI / 2); return g; }   // 沿 -z 方向，r0 在后
@@ -874,7 +876,7 @@ function makePistol() {
 
 /* ============================== 模型：人物 ============================== */
 const SKIN = std({ color: 0xc69a7a, roughness: .7 });
-function capsule(r, len, seg = 12) { return new THREE.CapsuleGeometry(r, len, 6, seg); }
+function capsule(r, len, seg = 16) { return new THREE.CapsuleGeometry(r, len, 6, seg); }
 function rbox(w, h, d, r = .02) { return new RoundedBoxGeometry(w, h, d, 3, r); }
 function makeBoot(m) {
   const g = sideExtrude([[-.06, 0], [.17, 0], [.19, .03], [.15, .07], [.06, .085], [.04, .17], [-.06, .17]], .105, .012);
@@ -899,6 +901,10 @@ function makeSoldier(pal) {
   M(rbox(.12, .08, .04, .01), vestM, [-.07, .34, -.15], chest);
   for (const x of [-.12, .12]) M(rbox(.06, .03, .26, .01), vestM, [x, .43, 0], chest);                     // 肩带
   M(new THREE.CylinderGeometry(.05, .055, .09, 12), blk, [0, .5, 0], chest);
+  M(new THREE.TorusGeometry(.065, .022, 8, 18), cloth, [0, .47, 0], chest).rotation.x = Math.PI / 2;                    // 领口
+  M(rbox(.3, .36, .13, .04), vestM, [0, .27, .19], chest);                                                              // 背包
+  M(rbox(.05, .09, .04, .01), blk, [-.13, .38, -.15], chest); M(new THREE.CylinderGeometry(.005, .005, .32, 5), blk, [-.14, .58, -.14], chest);   // 无线电和天线
+  M(rbox(.05, .035, .02, .006), GUNMAT.metal, [0, .04, -.125], hips);                                                    // 腰带扣
   const head = new THREE.Group(); head.position.y = .6; chest.add(head);
   M(new THREE.SphereGeometry(.1, 20, 16), blk, [0, 0, 0], head).scale.set(.92, 1.08, 1);                   // 头套
   M(rbox(.13, .036, .03, .012), SKIN, [0, .015, -.085], head);                                             // 眼部
@@ -907,15 +913,19 @@ function makeSoldier(pal) {
   for (const x of [-.12, .12]) M(new THREE.CylinderGeometry(.045, .045, .03, 14), blk, [x, -.005, .01], head).rotation.z = Math.PI / 2;
   M(rbox(.05, .03, .03, .008), helm, [0, .07, -.13], head);
   // 手臂（每帧用 IK 摆放，挂在 root 下）
-  const arm = () => ({ up: M(capsule(.05, .2), cloth, null, root), lo: M(capsule(.043, .19), cloth, null, root), hand: M(rbox(.065, .1, .045, .015), blk, null, root), pad: M(rbox(.07, .08, .08, .02), vestM, null, root) });
+  const arm = () => {
+    const hand = new THREE.Group(), h = makeHand(blk, true); mergeChildren(h); h.rotation.x = Math.PI / 2; h.scale.setScalar(.85); hand.add(h); root.add(hand); hand.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    return { up: M(capsule(.052, .2), cloth, null, root), lo: M(capsule(.045, .19), cloth, null, root), hand, pad: M(rbox(.075, .085, .085, .025), vestM, null, root), elbow: M(rbox(.08, .07, .08, .025), blk, null, root) };
+  };
   const armR = arm(), armL = arm();
   // 腿
   const leg = (sx) => {
     const thigh = new THREE.Group(); thigh.position.set(sx * .095, -.02, 0); hips.add(thigh);
-    M(capsule(.08, .3), cloth, [0, -.21, 0], thigh);
+    M(new THREE.LatheGeometry([[0, .02], [.07, .015], [.098, -.05], [.092, -.25], [.072, -.42], [.06, -.46], [0, -.47]].map(p => new THREE.Vector2(p[0], p[1])), 18), cloth, [0, 0, 0], thigh);
+    if (sx > 0) M(rbox(.07, .2, .06, .02), blk, [.1, -.14, .0], thigh);   // 腿挂枪套
     M(rbox(.07, .07, .05, .012), vestM, [sx * .085, -.2, -.01], thigh);                                    // 腿侧口袋
     const shin = new THREE.Group(); shin.position.y = -.44; thigh.add(shin);
-    M(capsule(.064, .3), cloth, [0, -.2, 0], shin);
+    M(new THREE.LatheGeometry([[0, .02], [.064, .01], [.072, -.12], [.062, -.3], [.05, -.4], [0, -.41]].map(p => new THREE.Vector2(p[0], p[1])), 18), cloth, [0, 0, 0], shin);
     M(rbox(.1, .11, .06, .025), blk, [0, -.02, -.06], shin);                                               // 护膝
     const foot = new THREE.Group(); foot.position.y = -.43; shin.add(foot);
     const b = makeBoot(boot); b.position.set(0, -.08, .03); foot.add(b);
@@ -944,7 +954,8 @@ function solveArm(armP, S, T, pole, L1 = .3, L2 = .27) {
   const W = _v[3].copy(S).addScaledVector(d, c);
   placeBone(armP.up, S, E); placeBone(armP.lo, E, W);
   armP.pad.position.copy(S).add(new THREE.Vector3(0, -.03, 0)); armP.pad.quaternion.copy(armP.up.quaternion);
-  armP.hand.position.copy(W).addScaledVector(d, .04); armP.hand.quaternion.copy(armP.lo.quaternion);
+  armP.hand.position.copy(W).addScaledVector(d, .01); armP.hand.quaternion.copy(armP.lo.quaternion);
+  if (armP.elbow) { armP.elbow.position.copy(E); armP.elbow.quaternion.copy(armP.up.quaternion); }
 }
 
 /* ============================== 模型：第一人称手臂 ============================== */
@@ -979,24 +990,31 @@ const CAR_PARTS = {};
 function carParts(kind) {
   if (CAR_PARTS[kind]) return CAR_PARTS[kind];
   const col = { taxi: [.98, .72, .06], police: [.92, .93, .95], dark: [.12, .14, .17], silver: [.62, .64, .67] }[kind];
-  const L = 4.7, parts = [];
-  parts.push(['carpaint', sideExtrude([[-2.33, .32], [2.3, .32], [2.36, .62], [2.24, .8], [1.05, .93], [-1.35, .97], [-2.2, .93], [-2.36, .66]], 1.84, .07), col]);
-  parts.push(['glass', sideExtrude([[1.08, .9], [.25, 1.38], [-.95, 1.4], [-1.55, .94]], 1.62, .05), [1, 1, 1]]);
-  parts.push(['carpaint', sideExtrude([[.3, 1.36], [-.98, 1.38], [-.98, 1.45], [.22, 1.44]], 1.58, .03), col]);
-  for (const s of [-1, 1]) { parts.push(['rubber', P_(new THREE.BoxGeometry(1.9, .2, .14), 0, .42, s * 2.36), [1, 1, 1]]); }
-  for (const [u, s] of [[1.45, 1], [1.45, -1], [-1.45, 1], [-1.45, -1]]) {
-    parts.push(['rubber', P_(new THREE.CylinderGeometry(.34, .34, .25, 22), s * .8, .34, -u, 0, 0, Math.PI / 2), [1, 1, 1]]);
-    parts.push(['chrome', P_(new THREE.CylinderGeometry(.2, .2, .26, 14), s * .8, .34, -u, 0, 0, Math.PI / 2), [1, 1, 1]]);
-  }
+  const parts = [], T = [.06, .06, .065];
+  parts.push(['carpaint', sideExtrude([[-2.3, .36], [-1.92, .36], [-1.45, .99, -.98, .36], [.98, .36], [1.45, .99, 1.92, .36], [2.25, .36], [2.42, .38, 2.4, .58], [2.36, .76, 2.1, .83], [1.0, .92], [-1.4, .95], [-2.2, .96, -2.34, .84], [-2.44, .6, -2.3, .36]], 1.78, .1, 10, 4), col]);
+  parts.push(['glass', sideExtrude([[1.02, .9], [.55, 1.2, .2, 1.37], [-.9, 1.4], [-1.35, 1.32, -1.55, .94]], 1.58, .06, 10, 3), [1, 1, 1]]);
+  parts.push(['carpaint', sideExtrude([[.26, 1.355], [-.35, 1.43, -.93, 1.385], [-.95, 1.445], [-.35, 1.49, .2, 1.425]], 1.5, .05, 8, 3), col]);
+  parts.push(['rubber', P_(rbox(1.68, .52, .09, .03), 0, 1.14, .32), T]);                                                   // B 柱
   for (const s of [-1, 1]) {
-    parts.push(['glow', P_(new THREE.BoxGeometry(.32, .1, .04), s * .62, .68, -2.33), [1, .97, .85]]);
-    parts.push(['glow', P_(new THREE.BoxGeometry(.3, .1, .04), s * .66, .72, 2.35), [.9, .05, .05]]);
-    parts.push(['carpaint', P_(new THREE.BoxGeometry(.14, .08, .12), s * 1.0, 1.0, -.9), col]);
+    for (const u of [.95, -.32, -1.42]) parts.push(['rubber', P_(new THREE.BoxGeometry(.012, .5, .012), s * .985, .64, -u), T]);   // 门缝
+    for (const u of [.62, -.62]) parts.push(['chrome', P_(rbox(.03, .035, .16, .012), s * .99, .82, -u), [1, 1, 1]]);              // 门把手
+    parts.push(['carpaint', P_(rbox(.12, .11, .2, .04), s * 1.0, 1.0, -.86), col]); parts.push(['glass', P_(new THREE.BoxGeometry(.01, .08, .16), s * 1.065, 1.0, -.86), [1, 1, 1]]);
+    parts.push(['glow', P_(rbox(.34, .12, .06, .03), s * .62, .7, -2.37), [1, .97, .88]]);
+    parts.push(['glow', P_(rbox(.3, .12, .05, .03), s * .66, .76, 2.36), [.9, .05, .05]]);
   }
-  if (kind === 'taxi') { parts.push(['glow', P_(rbox(.7, .22, .26, .05), 0, 1.57, -.2), [1, .96, .8]]); parts.push(['paint', P_(new THREE.BoxGeometry(1.87, .07, 2.6), 0, .66, .1), [.1, .1, .1]]); }
+  parts.push(['rubber', P_(rbox(1.05, .2, .06, .03), 0, .55, -2.4), T]);                                                     // 格栅
+  for (const s of [-1, 1]) { parts.push(['rubber', P_(rbox(1.85, .16, .12, .05), 0, .44, s * 2.37), T]); parts.push(['paint', P_(new THREE.BoxGeometry(.5, .14, .02), 0, .44, s * 2.44), [.92, .92, .9]]); }   // 保险杠、车牌
+  for (const [u, s] of [[1.45, 1], [1.45, -1], [-1.45, 1], [-1.45, -1]]) {
+    const tire = new THREE.TorusGeometry(.25, .095, 10, 26); tire.rotateY(Math.PI / 2);
+    parts.push(['rubber', P_(tire, s * .79, .345, -u), [1, 1, 1]]);
+    parts.push(['chrome', P_(new THREE.CylinderGeometry(.215, .215, .17, 18), s * .79, .345, -u, 0, 0, Math.PI / 2), [1, 1, 1]]);
+    parts.push(['rubber', P_(new THREE.CylinderGeometry(.07, .07, .18, 10), s * .79, .345, -u, 0, 0, Math.PI / 2), T]);
+  }
+  if (kind === 'taxi') { parts.push(['glow', P_(rbox(.7, .22, .26, .06), 0, 1.6, -.2), [1, .96, .8]]); parts.push(['paint', P_(new THREE.BoxGeometry(1.8, .07, 2.6), 0, .68, .1), [.1, .1, .1]]); }
   if (kind === 'police') {
-    parts.push(['paint', P_(new THREE.BoxGeometry(1.875, .12, 3.6), 0, .66, 0), [.1, .22, .65]]);
-    parts.push(['glow', P_(rbox(.55, .12, .26, .04), -.3, 1.52, -.3), [1, .1, .1]]); parts.push(['glow', P_(rbox(.55, .12, .26, .04), .3, 1.52, -.3), [.15, .35, 1]]);
+    parts.push(['paint', P_(new THREE.BoxGeometry(1.8, .12, 3.6), 0, .68, 0), [.1, .22, .65]]);
+    parts.push(['rubber', P_(rbox(1.25, .06, .3, .02), 0, 1.5, -.3), T]);
+    parts.push(['glow', P_(rbox(.55, .12, .26, .04), -.3, 1.58, -.3), [1, .1, .1]]); parts.push(['glow', P_(rbox(.55, .12, .26, .04), .3, 1.58, -.3), [.15, .35, 1]]);
   }
   return CAR_PARTS[kind] = parts;
 }
@@ -1013,8 +1031,10 @@ function bus(x, z, flip = false) {   // 双层观光巴士，沿南北
   for (const s of [-1, 1]) for (const y of [1.85, 3.35]) parts.push(['glass', P_(new THREE.BoxGeometry(.04, .85, 9.6), s * 1.28, y, .3), [1, 1, 1]]);
   parts.push(['glass', P_(new THREE.BoxGeometry(2.2, 2.6, .05), 0, 2.6, -5.51), [1, 1, 1]]);
   parts.push(['paint', P_(new THREE.BoxGeometry(2.57, .25, 11.02), 0, 1.15, 0), [.95, .8, .2]]);
+  for (const s of [-1, 1]) for (let u = -4.5; u <= 5; u += 1.2) for (const y of [1.85, 3.35]) parts.push(['carpaint', P_(new THREE.BoxGeometry(.06, .9, .1), s * 1.29, y, u), R]);
+  parts.push(['glow', P_(new THREE.BoxGeometry(1.6, .3, .04), 0, 4.0, -5.52), [1, .7, .15]]);
   for (const u of [-3.6, 3.4, 4.6]) for (const s of [-1, 1]) {
-    parts.push(['rubber', P_(new THREE.CylinderGeometry(.5, .5, .3, 22), s * 1.12, .5, u, 0, 0, Math.PI / 2), [1, 1, 1]]);
+    { const t = new THREE.TorusGeometry(.38, .13, 10, 26); t.rotateY(Math.PI / 2); parts.push(['rubber', P_(t, s * 1.12, .5, u), [1, 1, 1]]); }
     parts.push(['chrome', P_(new THREE.CylinderGeometry(.28, .28, .31, 14), s * 1.12, .5, u, 0, 0, Math.PI / 2), [1, 1, 1]]);
   }
   for (const s of [-1, 1]) parts.push(['glow', P_(new THREE.BoxGeometry(.35, .15, .05), s * .9, .8, -5.52), [1, .97, .85]]);
@@ -1038,7 +1058,7 @@ function cafeSet(x, z) {   // 广场上的金属桌 + 4 把红椅子（不挡子
 function lamp(x, z, dir) {   // dir: 灯臂伸出的方向（弧度，0 = +x）
   const G = [.16, .18, .17];
   addGeo('paint', placed(new THREE.CylinderGeometry(.08, .13, 8.5, 12), x, 4.25, z), G);
-  addGeo('paint', placed(new THREE.CylinderGeometry(.2, .22, .6, 12), x, .3, z), G);
+  addGeo('paint', placed(new THREE.LatheGeometry([[0, 0], [.26, 0], [.26, .08], [.2, .14], [.2, .5], [.15, .62], [.12, .9], [0, .9]].map(p => new THREE.Vector2(p[0], p[1])), 16), x, 0, z), G);
   const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(x, 8.4, z), new THREE.Vector3(x + Math.cos(dir) * .8, 9.2, z + Math.sin(dir) * .8), new THREE.Vector3(x + Math.cos(dir) * 2.4, 9.0, z + Math.sin(dir) * 2.4));
   addGeo('paint', new THREE.TubeGeometry(curve, 10, .05, 8), G);
   const hx = x + Math.cos(dir) * 2.5, hz = z + Math.sin(dir) * 2.5;
@@ -1054,7 +1074,10 @@ function signal(x, z, dir, len = 6) {   // 红绿灯：立杆 + 横臂 + 两个�
     const hx = x + (ex - x) * k, hz = z + (ez - z) * k;
     addGeo('paint', placed(rbox(.36, 1.05, .32, .05), hx, 5.35, hz, -dir), [.08, .08, .07]);
     const fx = Math.sin(dir) * .17, fz = -Math.cos(dir) * .17;   // 灯面朝向道路来车方向
-    for (const [y, c] of [[5.68, [.25, .04, .04]], [5.35, [.25, .2, .03]], [5.02, [.2, 1, .5]]]) for (const s of [-1, 1]) addGeo('glow', placed(new THREE.CylinderGeometry(.1, .1, .03, 14), hx + fx * s, y, hz + fz * s, -dir, Math.PI / 2), c);
+    for (const [y, c] of [[5.68, [.25, .04, .04]], [5.35, [.25, .2, .03]], [5.02, [.2, 1, .5]]]) for (const s of [-1, 1]) {
+      addGeo('glow', placed(new THREE.CylinderGeometry(.1, .1, .03, 14), hx + fx * s, y, hz + fz * s, -dir, Math.PI / 2), c);
+      addGeo('paint', placed(new THREE.CylinderGeometry(.13, .13, .2, 14, 1, true, -Math.PI / 2, Math.PI), hx + fx * s * 1.55, y + .02, hz + fz * s * 1.55, -dir + (s > 0 ? 0 : Math.PI), Math.PI / 2), [.08, .08, .07]);   // 遮光罩
+    }
   }
   addSolid(x - .14, 0, z - .14, x + .14, 6.2, z + .14, 'metal', { nodecal: true });
 }
@@ -1125,8 +1148,10 @@ function tickerBand(p0, p1, y, h, n) {
 function building(poly, H, style, o = {}) {
   if (polyArea(poly) > 0) poly = poly.slice().reverse();   // 这个绕向下，墙面贴图从外面看是正的（招牌字不会反）
   const R = o.R || Math.random, tint = o.tint || [1, 1, 1], podium = o.podium === false ? 0 : 6.5;
-  if (podium) addGeo('store', prismGeo(poly, 0, podium, 8, Math.floor(R() * 8) * 8, 0, false), [1, 1, 1]);
-  addGeo('fac_' + style, prismGeo(poly, podium, H, FAC_TILE, Math.floor(R() * 4) * 3.6, podium, false), tint);
+  const uS = Math.floor(R() * 8) * 8, uF = Math.floor(R() * 4) * 3.6;
+  if (podium) addGeo('store', prismGeo(poly, 0, podium, 8, uS, 0, false), [1, 1, 1]);
+  addGeo('fac_' + style, prismGeo(poly, podium, H, FAC_TILE, uF, podium, false), tint);
+  if (o.detail !== false && poly.some(p => p[0] > ARENA.x0 - 60 && p[0] < ARENA.x1 + 60 && p[1] > ARENA.z0 - 60 && p[1] < ARENA.z1 + 60)) facadeDetail(poly, H, style, podium, uF, uS);
   addGeo('stone', prismGeo(offsetPoly(poly, .45), podium - .5, podium, 2), [.55, .53, .5]);
   addGeo('stone', prismGeo(offsetPoly(poly, .55), H - 1.2, H, 2, 0, 0, false), style === 'glass' || style === 'dark' ? [.35, .37, .4] : [.85, .82, .76]);
   addGeo('roof', prismGeo(offsetPoly(poly, .5), H - .2, H, 6, 0, 0, true, false));
@@ -1144,6 +1169,54 @@ function building(poly, H, style, o = {}) {
   if (o.hvac) for (let k = 0; k < 3; k++) { let cx = 0, cz = 0; for (const p of poly) { cx += p[0] / poly.length; cz += p[1] / poly.length; } addGeo('steel', placed(rbox(3 + R() * 3, 1.6, 2.5, .1), cx + (R() - .5) * 10, top + .8, cz + (R() - .5) * 10)); }
   polySolid(poly, 0, H, 'facade', 1);
   if (o.radar !== false) FOOTPRINTS.push(poly);
+}
+/* ---- 立面的真实凹凸：窗台、窗楣、窗边框、玻璃幕墙竖框、楼层线、底商壁柱和雨篷 ----
+   位置和贴图上的窗户一一对齐（贴图一格 3.6 米，商铺一间 8 米）。按 64 米分块做实例化绘制。 */
+const DET = { stone: new Map(), metal: new Map(), ground: new Map() };
+const WIN = { stone: [.22, .2, .78, .78], brick: [.26, .22, .74, .8], glass: [.06, .04, .94, .8], panel: [.04, .3, .96, .78], dark: [.08, .08, .92, .86] };
+function detBox(kind, cx, y, cz, ry, w, h, d, c) {
+  const key = Math.floor(cx / 64) + ',' + Math.floor(cz / 64), m = DET[kind]; if (!m.has(key)) m.set(key, []);
+  m.get(key).push([cx, y, cz, ry, w, h, d, c]);
+}
+function facadeDetail(poly, H, style, podium, uF, uS) {
+  const top = Math.min(H - 1.5, LOWQ ? 26 : 72), win = WIN[style], n = poly.length, B = 3.6;
+  let cx = 0, cz = 0; for (const p of poly) { cx += p[0] / n; cz += p[1] / n; }
+  let acc = uF, accS = uS;
+  const FR = style === 'brick' ? [.86, .84, .8] : [.88, .85, .78], MT = style === 'panel' ? [.55, .57, .6] : [.16, .18, .21];
+  for (let i = 0; i < n; i++) {
+    const p = poly[i], q = poly[(i + 1) % n], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < 1e-4) continue;
+    const t = [dx / L, dz / L]; let N = [t[1], -t[0]]; if (((p[0] + q[0]) / 2 - cx) * N[0] + ((p[1] + q[1]) / 2 - cz) * N[1] < 0) N = [-N[0], -N[1]];
+    const mx = (p[0] + q[0]) / 2 + N[0] * 3, mz = (p[1] + q[1]) / 2 + N[1] * 3;
+    if (!openAt(mx, mz) || L < 4) { acc += L; accS += L; continue; }
+    const ry = Math.atan2(N[0], N[1]);
+    const put = (kind, s, y, w, h, d, c) => detBox(kind, p[0] + t[0] * s + N[0] * d / 2, y, p[1] + t[1] * s + N[1] * d / 2, ry, w, h, d, c);
+    const s0 = (B - (acc % B)) % B;
+    if (style === 'stone' || style === 'brick') {
+      const ww = B * (win[2] - win[0]), sc0 = B * (win[0] + win[2]) / 2, yb = (1 - win[3]) * B, yt = (1 - win[1]) * B, h = yt - yb;
+      for (let b = s0 - B; b < L; b += B) {
+        const sc = b + sc0; if (sc - ww / 2 < .3 || sc + ww / 2 > L - .3) continue;
+        for (let y = podium; y + yt < top; y += B) {
+          put('stone', sc, y + yb - .07, ww + .34, .14, .26, FR); put('stone', sc, y + yt + .11, ww + .22, .22, .16, FR);
+          put('stone', sc - ww / 2 - .06, y + yb + h / 2, .12, h, .11, FR); put('stone', sc + ww / 2 + .06, y + yb + h / 2, .12, h, .11, FR);
+        }
+      }
+      for (let y = podium + B * 3; y < top; y += B * 3) put('stone', L / 2, y, L + .2, .3, .32, FR);   // 每三层一道腰线
+    } else {
+      const step = style === 'panel' ? 2 * B : B;
+      for (let s = s0; s < L - .2; s += step) if (s > .2) put('metal', s, (podium + top) / 2, .1, top - podium, style === 'glass' ? .42 : .3, MT);
+      for (let y = podium + B; y < top; y += B) {
+        if (style === 'panel') { put('metal', L / 2, y - B + (1 - win[3]) * B, L, .16, .2, MT); put('metal', L / 2, y - win[1] * B, L, .16, .2, MT); }
+        else put('metal', L / 2, y - (1 - win[3]) * B * .5, L, .22, .16, MT);
+      }
+    }
+    if (podium) {
+      for (let s = (8 - (accS % 8)) % 8; s < L - .3; s += 8) if (s > .3) put('ground', s, podium / 2, .5, podium, .32, [.42, .4, .38]);
+      put('ground', L / 2, 4.75, L, .16, .95, [.14, .14, .15]);                                    // 雨篷：给橱窗投下一道阴影
+      put('ground', L / 2, .3, L, .6, .14, [.5, .48, .46]);                                         // 花岗岩墙基
+      put('ground', L / 2, podium - .05, L + .3, .3, .4, [.55, .53, .5]);
+    }
+    acc += L; accS += L;
+  }
 }
 // 找出楼面朝街的边，返回 [p0, p1, 外法线, 是否朝大道]
 function frontEdges(poly) {
@@ -1375,10 +1448,13 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 { const es = new THREE.Scene(); es.add(makeSky(500)); const g = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ color: 0x4a4540 })); g.rotation.x = -Math.PI / 2; g.position.y = -2; es.add(g); scene.environment = pmrem.fromScene(es, .02).texture; }
 scene.fog = new THREE.FogExp2(MAP === 'yard' ? 0xc8d2d8 : 0x8f8d8c, MAP === 'yard' ? .0085 : .0016);
 renderer.toneMappingExposure = MAP === 'yard' ? 1 : .92;
-const sun = new THREE.DirectionalLight(MAP === 'yard' ? 0xfff1dc : 0xffcf9a, MAP === 'yard' ? 2.6 : 3.0);
-sun.castShadow = true; sun.shadow.mapSize.set(LOWQ ? 1024 : 2048, LOWQ ? 1024 : 2048); renderer.shadowMap.autoUpdate = false;   // 阴影隔帧更新，省一半开销
-const SHR = MAP === 'yard' ? 42 : 85; Object.assign(sun.shadow.camera, { left: -SHR, right: SHR, top: SHR, bottom: -SHR, near: 1, far: 2400 });
-sun.shadow.bias = -.0003; sun.shadow.normalBias = .035; scene.add(sun, sun.target);
+// 分级阴影：近处一张高清阴影图，往远处依次放大，远处的楼影也照得到
+const csm = new CSM({ camera, parent: scene, cascades: LOWQ ? 2 : 3, maxFar: MAP === 'yard' ? 90 : (LOWQ ? 160 : 260), mode: 'practical', shadowMapSize: LOWQ ? 1536 : 2048,
+  lightDirection: SUNV.clone().negate(), lightIntensity: MAP === 'yard' ? 2.6 : 3.0, lightFar: 4000, lightMargin: MAP === 'yard' ? 60 : 420, shadowBias: -.0002 });
+csm.fade = true;
+for (const l of csm.lights) { l.color.set(MAP === 'yard' ? 0xfff1dc : 0xffcf9a); l.shadow.normalBias = .03; }
+renderer.shadowMap.autoUpdate = false;   // 阴影隔帧更新，省一半开销
+function csmSetup(root) { root.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial && !m.userData.csm) { m.userData.csm = 1; csm.setupMaterial(m); } }); }
 const hemi = new THREE.HemisphereLight(0xb4c8e6, 0x5a4c40, MAP === 'yard' ? .7 : .55); scene.add(hemi);
 const flashLight = new THREE.PointLight(0xffb060, 0, 9, 1.6); scene.add(flashLight);
 
@@ -1388,10 +1464,12 @@ vmScene.environment = scene.environment;
 const vmSun = new THREE.DirectionalLight(0xffe2c0, 2.2), vmHemi = new THREE.HemisphereLight(0xc8d4e8, 0x4a4038, .9), vmFlash = new THREE.PointLight(0xffb060, 0, 2, 1);
 vmScene.add(vmSun, vmSun.target, vmHemi, vmFlash);
 
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: LOWQ ? 0 : 4 }));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: LOWQ ? 2 : 4 }));
 const renderPass = new RenderPass(scene, camera), vmPass = new RenderPass(vmScene, vmCam); vmPass.clear = false; vmPass.clearDepth = true;
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), MAP === 'yard' ? .2 : .45, .45, 1.05);
-composer.addPass(renderPass); composer.addPass(vmPass); if (!LOWQ) composer.addPass(bloom); composer.addPass(new OutputPass());
+const gtao = LOWQ ? null : new GTAOPass(scene, camera, 256, 256);
+if (gtao) { gtao.blendIntensity = .85; gtao.updateGtaoMaterial({ radius: MAP === 'yard' ? .6 : .9, distanceExponent: 1.2, thickness: 1.5, scale: 1.1, samples: 12 }); gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 }); }
+composer.addPass(renderPass); if (gtao) composer.addPass(gtao); composer.addPass(vmPass); if (!LOWQ) composer.addPass(bloom); composer.addPass(new OutputPass());
 
 /* ============================== 搭建关卡 ============================== */
 if (MAP === 'yard') {
@@ -1405,14 +1483,30 @@ if (MAP === 'yard') {
   }
   for (const s of solids) if (s.mat === 'wall') FOOTPRINTS.push([[s.min[0], s.min[2]], [s.max[0], s.min[2]], [s.max[0], s.max[2]], [s.min[0], s.max[2]]]);
 } else buildTimesSquare();
-for (const k in GEO) {
-  const merged = mergeGeometries(GEO[k], false); if (!merged) { console.warn('merge failed', k); continue; }
-  const [mk, far] = k.split('|'), m = new THREE.Mesh(merged, MAT[mk]); m.receiveShadow = !far; m.castShadow = !far && !['glow', 'asphalt', 'side', 'pavers'].includes(mk); m.frustumCulled = false; scene.add(m);
+const CH = 64, CHUNKS = {};
+for (const k in GEO) for (const g of GEO[k]) {
+  g.computeBoundingBox(); const b = g.boundingBox, big = b.max.x - b.min.x > 200 || b.max.z - b.min.z > 200;
+  const key = k + '@' + (big ? 'big' : Math.floor((b.min.x + b.max.x) / 2 / CH) + ',' + Math.floor((b.min.z + b.max.z) / 2 / CH));
+  (CHUNKS[key] || (CHUNKS[key] = [])).push(g);
+}
+for (const ck in CHUNKS) {
+  const k = ck.split('@')[0], merged = mergeGeometries(CHUNKS[ck], false); if (!merged) { console.warn('merge failed', ck); continue; }
+  merged.computeBoundingSphere();
+  const [mk, far] = k.split('|'), m = new THREE.Mesh(merged, MAT[mk]); m.receiveShadow = !far; m.castShadow = !far && !['glow', 'asphalt', 'side', 'pavers'].includes(mk); scene.add(m);
 }
 for (const m of DYN_STATIC) scene.add(m);
+if (MAP !== 'yard') { const unit = new THREE.BoxGeometry(1, 1, 1), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), C = new THREE.Color(); let total = 0;
+  const DM = { stone: std({ map: TX.granite.map, roughness: .85 }), metal: std({ ...TX.metal, roughness: .4, metalness: .6, envMapIntensity: 1.2 }), ground: std({ map: TX.granite.map, roughness: .7 }) };
+  for (const kind in DET) for (const [, list] of DET[kind]) {
+    const im = new THREE.InstancedMesh(unit, DM[kind], list.length);
+    list.forEach((e, i) => { Q.setFromAxisAngle(_Y, e[3]); M.compose(new THREE.Vector3(e[0], e[1], e[2]), Q, new THREE.Vector3(e[4], e[5], e[6])); im.setMatrixAt(i, M); im.setColorAt(i, C.setRGB(...e[7])); });
+    im.computeBoundingSphere(); im.castShadow = kind === 'ground'; im.receiveShadow = true; scene.add(im); total += list.length;
+  }
+  window.__detail = total; }
 // 商铺贴图的纵向比例（8 米宽 × 6 米高）
 for (const k of ['map', 'emissiveMap']) MAT.store[k].repeat.set(.25, 8 / 6.5);
 buildHash(); buildNav();
+csmSetup(scene);
 
 /* ============================== 音频（全部合成） ============================== */
 let AC = null, master = null, noiseBuf = null;
@@ -1495,7 +1589,7 @@ function resetGame() {
   for (const m of MODELS) m.root.visible = false;
   enemies = SPAWNS.slice(0, DIFF.n).map(([x, z], i) => {
     const c = toCell(x, z), f = nearestFree(c[0], c[1]); if (f) { x = ARENA.x0 + (f[0] + .5) * ARENA.cell; z = ARENA.z0 + (f[1] + .5) * ARENA.cell; }
-    if (!MODELS[i]) { MODELS[i] = makeSoldier(PALS[i % 3]); scene.add(MODELS[i].root); }
+    if (!MODELS[i]) { MODELS[i] = makeSoldier(PALS[i % 3]); scene.add(MODELS[i].root); csmSetup(MODELS[i].root); }
     const mdl = MODELS[i]; mdl.root.visible = true; mdl.root.rotation.set(0, 0, 0);
     return { id: i + 1, x, z, y: groundAt(x, z), yaw: rand(TAU), pitch: 0, hp: 100, alive: true, state: 'patrol', path: null, pi: 0, idleT: rand(0, 2), walkPhase: rand(6), moveAmt: 0,
       deathT: 0, fallSign: 1, canSee: false, losT: rand(.2), lostT: 0, react: 0, burstLeft: 0, shotT: 0, pauseT: 0, lastKnown: null, aim: [0, 1, 0], strafeDir: 1, strafeT: 0, adv: 0,
@@ -1875,7 +1969,7 @@ document.addEventListener('mousemove', e => {
 }
 
 /* ============================== 第一人称武器 ============================== */
-const VM = WDEF.map(d => { const g = makeViewmodel(d.key); g.visible = false; vmCam.add(g); g.traverse(o => { if (o.isMesh) o.castShadow = false; }); return g; });
+const VM = WDEF.map(d => { const g = makeViewmodel(d.key); g.visible = false; vmCam.add(g); g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.material = o.material.clone(); } }); return g; });
 vmScene.add(vmCam);
 const vmFlashSpr = VM.map(g => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: SPR.flash, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, color: new THREE.Color(2, 2, 2) })); m.position.copy(g.userData.muzzle); m.visible = false; g.add(m); return m; });
 function poseViewmodel() {
@@ -1893,9 +1987,19 @@ function poseViewmodel() {
 
 /* ============================== 渲染 ============================== */
 let camEye = [0, 0, 0];
+// 按帧率自动降级：连续 3 秒低于 40 帧就降一档分辨率（最多降到 60%），手机上也降一档阴影距离
+let DYNRES = 1, fpsAcc = 0, fpsN = 0, fpsT = 0;
+function autoQuality(dt) {
+  if (state !== 'playing') { fpsAcc = fpsN = fpsT = 0; return; }
+  fpsAcc += dt; fpsN++; fpsT += dt;
+  if (fpsT < 3) return;
+  const fps = fpsN / fpsAcc; fpsAcc = fpsN = fpsT = 0;
+  if (fps < 40 && DYNRES > .6) { DYNRES = Math.max(.6, DYNRES - .15); if (LOWQ && csm.maxFar > 110) { csm.maxFar -= 40; csm.updateFrustums(); } }
+  else if (fps > 57 && DYNRES < 1) DYNRES = Math.min(1, DYNRES + .1);
+}
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, LOWQ ? 1.25 : 1.75), w = innerWidth, h = innerHeight;
-  if (resize.w !== w || resize.h !== h || resize.d !== dpr) { resize.w = w; resize.h = h; resize.d = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); }
+  const dpr = Math.min(devicePixelRatio || 1, LOWQ ? 1.5 : 1.75) * DYNRES, w = innerWidth, h = innerHeight;
+  if (resize.w !== w || resize.h !== h || resize.d !== dpr) { resize.w = w; resize.h = h; resize.d = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); csm.updateFrustums(); }
 }
 function render(dt) {
   resize();
@@ -1911,7 +2015,7 @@ function render(dt) {
   vmCam.position.copy(camera.position); vmCam.quaternion.copy(camera.quaternion);
   // 阴影相机跟着玩家走，按贴图像素对齐避免闪烁
   const tx = Math.round(camEye[0] / 2) * 2, tz = Math.round(camEye[2] / 2) * 2;
-  sun.target.position.set(tx, 0, tz); sun.position.set(tx + SUNV.x * 1000, SUNV.y * 1000, tz + SUNV.z * 1000);
+  camera.updateMatrixWorld(); csm.update();
   vmSun.target.position.copy(camera.position); vmSun.position.copy(camera.position).addScaledVector(SUNV, 10);
   for (const e of enemies) poseEnemy(e);
   if (state !== 'menu') poseViewmodel(); else VM.forEach(g => g.visible = false);
@@ -1968,11 +2072,12 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
   if (state === 'playing' || state === 'over') update(dt); else if (state === 'menu') menuT += dt;
+  if (!document.hidden) autoQuality(dt);
   render(dt); updateHUD(dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__yard = { P, get enemies() { return enemies; }, get state() { return state; }, stats, solids, walkable, canStand, findPath, renderer, scene, sim(n) { for (let i = 0; i < n; i++) update(1 / 60); }, fire, VM, WDEF, vmCam, camera, sun, hemi, bloom, MAT, bench(n = 10) { const gl = renderer.getContext(); const t0 = performance.now(); for (let i = 0; i < n; i++) { render(1 / 60); } gl.finish(); return (performance.now() - t0) / n; } };
+window.__yard = { P, get enemies() { return enemies; }, get state() { return state; }, stats, solids, walkable, canStand, findPath, renderer, scene, sim(n) { for (let i = 0; i < n; i++) update(1 / 60); }, fire, VM, WDEF, vmCam, camera, csm, gtao, hemi, bloom, MAT, bench(n = 10) { const gl = renderer.getContext(); const t0 = performance.now(); for (let i = 0; i < n; i++) { render(1 / 60); } gl.finish(); return (performance.now() - t0) / n; } };
 
 </script>
 </body>
