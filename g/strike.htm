@@ -79,6 +79,7 @@ html,body{touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-col
 #touch{position:fixed;inset:0;touch-action:none}
 #joy{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.07);display:none;pointer-events:none}
 #joy i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(255,255,255,.35)}
+#joy.run{border-color:rgba(233,180,76,.9);background:rgba(233,180,76,.15)}#joy.run i{background:rgba(233,180,76,.8)}
 #jhint{position:absolute;left:calc(70px + env(safe-area-inset-left));bottom:70px;width:110px;height:110px;border-radius:50%;border:2px dashed rgba(255,255,255,.22);pointer-events:none}
 .tbtn{position:absolute;border-radius:50%;background:rgba(0,0,0,.32);border:2px solid rgba(255,255,255,.38);color:#fff;font-size:14px;display:flex;align-items:center;justify-content:center;width:58px;height:58px;text-shadow:0 1px 2px #000}
 .tbtn.on{background:rgba(233,180,76,.45);border-color:#e9b44c}
@@ -139,14 +140,16 @@ body.touch h1{font-size:40px} body.touch .box{width:min(560px,94vw)} body.touch 
     <div class="brief" id="mbrief">肃清时代广场上的全部武装分子。限时 5 分钟，阵亡即失败。</div>
     <div class="diff" id="maps"><button data-m="tsq">时代广场</button><button data-m="yard">1 号货场</button></div>
     <div class="diff" id="diff" style="margin-bottom:8px"><button data-d="0">简单</button><button data-d="1" class="on">普通</button><button data-d="2">困难</button></div>
-    <div class="sub" id="dhint" style="margin:0 0 16px;letter-spacing:1px"></div>
+    <div class="sub" id="dhint" style="margin:0 0 10px;letter-spacing:1px"></div>
+    <div class="diff" id="qual" style="margin-bottom:16px;font-size:13px"><span style="opacity:.7;align-self:center">画质</span><button data-q="ultra">极高</button><button data-q="high">高</button><button data-q="mid">中</button><button data-q="low">低</button></div>
     <button class="go" id="start" disabled>开始行动</button>
     <div id="loading" class="sub">正在生成城市…</div>
-    <div class="sub" id="thelp">左手拖动摇杆移动 · 右手滑动屏幕瞄准 · 按住红色按钮开火</div>
+    <div class="sub" id="thelp">左手拖动摇杆移动（拖出外圈冲刺） · 右手滑动屏幕瞄准 · 按住红色按钮开火</div>
     <div class="keys">
       <kbd>W A S D</kbd><span>移动</span><kbd>鼠标</kbd><span>瞄准 / 左键开火</span>
       <kbd>空格</kbd><span>跳跃</span><kbd>C</kbd><span>蹲下（更稳）</span>
-      <kbd>Shift</kbd><span>静步</span><kbd>R</kbd><span>换弹</span>
+      <kbd>Shift</kbd><span>按住冲刺</span><kbd>Alt</kbd><span>静步</span>
+      <kbd>R</kbd><span>换弹</span><kbd>-  =</kbd><span>鼠标灵敏度</span>
       <kbd>1 2 Q</kbd><span>切换武器</span><kbd>Esc</kbd><span>暂停</span>
     </div>
     <div id="err"></div>
@@ -188,7 +191,9 @@ const canvas = $('gl');
 const QS = new URLSearchParams(location.search);
 // 手机和平板：没有精确指针、或者网址带 ?touch=1。触屏设备自动用低画质，?hq=1 可强制高画质
 const IS_TOUCH = QS.get('touch') === '1' || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
-const LOWQ = (IS_TOUCH || QS.get('low') === '1') && QS.get('hq') !== '1';
+let savedQ = null; try { savedQ = localStorage.getItem('strike.quality'); } catch (e) { }
+const QUALITY = QS.get('q') || (QS.get('hq') === '1' ? 'high' : QS.get('low') === '1' ? 'low' : null) || savedQ || (IS_TOUCH ? 'low' : 'high');
+const LOWQ = QUALITY === 'low', ULTRA = QUALITY === 'ultra', HIGHQ = ULTRA || QUALITY === 'high';   // 极高：加环境光遮蔽；高：三级阴影；中：两级阴影；低：再关光晕、降分辨率
 if (IS_TOUCH) document.body.classList.add('touch');
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -942,7 +947,9 @@ function makeSoldier(pal) {
   const flash = new THREE.Mesh(new THREE.PlaneGeometry(.55, .55), new THREE.MeshBasicMaterial({ map: SPR.flash, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   flash.position.copy(rifle.userData.muzzle).add(new THREE.Vector3(0, 0, -.1)); flash.visible = false; flash.castShadow = false; rifle.add(flash);
   for (const g of [hips, chest, head, legL.thigh, legL.shin, legL.foot, legR.thigh, legR.shin, legR.foot]) mergeChildren(g);
-  return { root, hips, chest, head, aim, rifle, armR, armL, legL, legR, grip, fore, muzzle, shR, shL, mats, flash };
+  const shadowParts = [];
+  root.traverse(o => { if (!o.isMesh) return; const big = [hips, chest, legL.thigh, legL.shin, legR.thigh, legR.shin].includes(o.parent); o.castShadow = big; if (big) shadowParts.push(o); });
+  return { root, hips, chest, head, aim, rifle, armR, armL, legL, legR, grip, fore, muzzle, shR, shL, mats, flash, shadowParts, shadowOn: true };
 }
 // 两节手臂 IK：肩 S、目标 T（root 局部坐标），pole 是肘部偏向
 const _v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], _Y = new THREE.Vector3(0, 1, 0);
@@ -954,7 +961,7 @@ function solveArm(armP, S, T, pole, L1 = .3, L2 = .27) {
   const E = _v[2].copy(S).addScaledVector(d, L1 * cosA).addScaledVector(p, L1 * sinA);
   const W = _v[3].copy(S).addScaledVector(d, c);
   placeBone(armP.up, S, E); placeBone(armP.lo, E, W);
-  armP.pad.position.copy(S).add(new THREE.Vector3(0, -.03, 0)); armP.pad.quaternion.copy(armP.up.quaternion);
+  armP.pad.position.copy(S); armP.pad.position.y -= .03; armP.pad.quaternion.copy(armP.up.quaternion);
   armP.hand.position.copy(W).addScaledVector(d, .01); armP.hand.quaternion.copy(armP.lo.quaternion);
   if (armP.elbow) { armP.elbow.position.copy(E); armP.elbow.quaternion.copy(armP.up.quaternion); }
 }
@@ -1176,11 +1183,11 @@ function building(poly, H, style, o = {}) {
 const DET = { stone: new Map(), metal: new Map(), ground: new Map() };
 const WIN = { stone: [.22, .2, .78, .78], brick: [.26, .22, .74, .8], glass: [.06, .04, .94, .8], panel: [.04, .3, .96, .78], dark: [.08, .08, .92, .86] };
 function detBox(kind, cx, y, cz, ry, w, h, d, c) {
-  const key = Math.floor(cx / 64) + ',' + Math.floor(cz / 64), m = DET[kind]; if (!m.has(key)) m.set(key, []);
+  const key = Math.floor(cx / 96) + ',' + Math.floor(cz / 96), m = DET[kind]; if (!m.has(key)) m.set(key, []);
   m.get(key).push([cx, y, cz, ry, w, h, d, c]);
 }
 function facadeDetail(poly, H, style, podium, uF, uS) {
-  const top = Math.min(H - 1.5, LOWQ ? 26 : 72), win = WIN[style], n = poly.length, B = 3.6;
+  const top = Math.min(H - 1.5, LOWQ ? 26 : HIGHQ ? 72 : 44), win = WIN[style], n = poly.length, B = 3.6;
   let cx = 0, cz = 0; for (const p of poly) { cx += p[0] / n; cz += p[1] / n; }
   let acc = uF, accS = uS;
   const FR = style === 'brick' ? [.86, .84, .8] : [.88, .85, .78], MT = style === 'panel' ? [.55, .57, .6] : [.16, .18, .21];
@@ -1450,11 +1457,11 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 scene.fog = new THREE.FogExp2(MAP === 'yard' ? 0xc8d2d8 : 0x8f8d8c, MAP === 'yard' ? .0085 : .0016);
 renderer.toneMappingExposure = MAP === 'yard' ? 1 : .92;
 // 分级阴影：近处一张高清阴影图，往远处依次放大，远处的楼影也照得到
-const csm = new CSM({ camera, parent: scene, cascades: LOWQ ? 2 : 3, maxFar: MAP === 'yard' ? 90 : (LOWQ ? 160 : 260), mode: 'practical', shadowMapSize: LOWQ ? 1536 : 2048,
-  lightDirection: SUNV.clone().negate(), lightIntensity: MAP === 'yard' ? 2.6 : 3.0, lightFar: 4000, lightMargin: MAP === 'yard' ? 60 : 420, shadowBias: -.0002 });
+const csm = new CSM({ camera, parent: scene, cascades: HIGHQ ? 3 : 2, maxFar: MAP === 'yard' ? 90 : (HIGHQ ? 220 : 160), mode: 'practical', shadowMapSize: LOWQ ? 1536 : 2048,
+  lightDirection: SUNV.clone().negate(), lightIntensity: MAP === 'yard' ? 2.6 : 3.0, lightFar: 4000, lightMargin: MAP === 'yard' ? 60 : 260, shadowBias: -.0002 });
 csm.fade = true;
 for (const l of csm.lights) { l.color.set(MAP === 'yard' ? 0xfff1dc : 0xffcf9a); l.shadow.normalBias = .03; }
-renderer.shadowMap.autoUpdate = false;   // 阴影隔帧更新，省一半开销
+csm.lights.forEach(l => { l.shadow.autoUpdate = false; });   // 每级阴影各自错开刷新，见 render()
 function csmSetup(root) { root.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (m.isMeshStandardMaterial && !m.userData.csm) { m.userData.csm = 1; csm.setupMaterial(m); } }); }
 const hemi = new THREE.HemisphereLight(0xb4c8e6, 0x5a4c40, MAP === 'yard' ? .7 : .55); scene.add(hemi);
 const flashLight = new THREE.PointLight(0xffb060, 0, 9, 1.6); scene.add(flashLight);
@@ -1468,8 +1475,10 @@ vmScene.add(vmSun, vmSun.target, vmHemi, vmFlash);
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: LOWQ ? 2 : 4 }));
 const renderPass = new RenderPass(scene, camera), vmPass = new RenderPass(vmScene, vmCam); vmPass.clear = false; vmPass.clearDepth = true;
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), MAP === 'yard' ? .2 : .45, .45, 1.05);
-const gtao = LOWQ ? null : new GTAOPass(scene, camera, 256, 256);
-if (gtao) { gtao.blendIntensity = .85; gtao.updateGtaoMaterial({ radius: MAP === 'yard' ? .6 : .9, distanceExponent: 1.2, thickness: 1.5, scale: 1.1, samples: 12 }); gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 }); }
+const gtao = ULTRA ? new GTAOPass(scene, camera, 256, 256) : null;
+// 环境光遮蔽按半分辨率计算：开销降到四分之一，效果差别很小
+if (gtao) { const ss = gtao.setSize.bind(gtao); gtao.setSize = (w, h) => ss(Math.max(1, w >> 1), Math.max(1, h >> 1)); }
+if (gtao) { gtao.blendIntensity = .85; gtao.updateGtaoMaterial({ radius: MAP === 'yard' ? .6 : .9, distanceExponent: 1.2, thickness: 1.5, scale: 1.1, samples: 8 }); gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, rings: 2, samples: 8 }); }
 composer.addPass(renderPass); if (gtao) composer.addPass(gtao); composer.addPass(vmPass); if (!LOWQ) composer.addPass(bloom); composer.addPass(new OutputPass());
 
 /* ============================== 搭建关卡 ============================== */
@@ -1484,10 +1493,11 @@ if (MAP === 'yard') {
   }
   for (const s of solids) if (s.mat === 'wall') FOOTPRINTS.push([[s.min[0], s.min[2]], [s.max[0], s.min[2]], [s.max[0], s.max[2]], [s.min[0], s.max[2]]]);
 } else buildTimesSquare();
-const CH = 64, CHUNKS = {};
+const CH = 96, CHUNKS = {};
 for (const k in GEO) for (const g of GEO[k]) {
   g.computeBoundingBox(); const b = g.boundingBox, big = b.max.x - b.min.x > 200 || b.max.z - b.min.z > 200;
-  const key = k + '@' + (big ? 'big' : Math.floor((b.min.x + b.max.x) / 2 / CH) + ',' + Math.floor((b.min.z + b.max.z) / 2 / CH));
+  const ch = k.includes('|far') ? 480 : CH;   // 远景用大块，减少绘制调用
+  const key = k + '@' + (big ? 'big' : Math.floor((b.min.x + b.max.x) / 2 / ch) + ',' + Math.floor((b.min.z + b.max.z) / 2 / ch));
   (CHUNKS[key] || (CHUNKS[key] = [])).push(g);
 }
 for (const ck in CHUNKS) {
@@ -1572,7 +1582,7 @@ const PALS = [[.33, .36, .24], [.52, .45, .32], [.26, .28, .32]];
 let state = 'menu', locked = false, NOLOCK = location.hash.includes('nolock'), sens = 1;
 let time = 0, roundT = ROUND, overT = 0, overWin = false, overMsg = '', menuT = 0, hurtV = 0, hitV = 0, dirV = 0, toastT = 0;
 const keys = {}; let mouseDown = false, pressT = 0, fireTap = false;   // fireTap：按下后哪怕一帧内就松开，也保证打出一发
-const TOUCH = { f: 0, s: 0 };   // 虚拟摇杆（-1..1）
+const TOUCH = { f: 0, s: 0, run: false };   // 虚拟摇杆（-1..1）
 if (IS_TOUCH) NOLOCK = true;
 const P = {}; let W = []; let enemies = [];
 const stats = { shots: 0, hits: 0, heads: 0, kills: 0 };
@@ -1634,7 +1644,7 @@ function stepParticles(dt) {
 const decalMat = new THREE.MeshStandardMaterial({ map: SPR.decal, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, roughness: 1 });
 const DECALS = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), decalMat); m.visible = false; scene.add(m); return m; }); let decalI = 0;
 const tracerMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 1.0), transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false });
-const TRACERS = Array.from({ length: 48 }, () => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 5).rotateX(Math.PI / 2), tracerMat); m.visible = false; scene.add(m); return { m, t: 0, len: 0, o: new THREE.Vector3(), d: new THREE.Vector3(), on: false }; }); let tracerI = 0;
+const TRACERS = Array.from({ length: 48 }, () => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 5).rotateX(Math.PI / 2), tracerMat); m.visible = false; scene.add(m); return { m, t: 0, len: 0, o: new THREE.Vector3(), d: new THREE.Vector3(), on: false }; }); let tracerI = 0; const _tv = new THREE.Vector3(), _near2 = [];
 function clearFx() { PS.n.list.length = PS.a.list.length = 0; for (const d of DECALS) d.visible = false; for (const t of TRACERS) { t.on = false; t.m.visible = false; } }
 const MATCOL = { facade: [.55, .55, .56], concrete: [.62, .61, .58], metal: [1, .8, .35], glass: [.8, .85, .9], wood: [.5, .38, .25], crate: [.6, .45, .26], barrel: [1, .8, .35], paint: [.4, .4, .4], wall: [.7, .64, .52], ground: [.48, .46, .42] };
 function impactFx(p, h) {
@@ -1655,7 +1665,7 @@ function stepTracers(dt) {
   for (const t of TRACERS) {
     if (!t.on) continue; t.t += dt * 320; const a = Math.max(0, t.t - 7), b = Math.min(t.len, t.t);
     if (a >= t.len) { t.on = false; t.m.visible = false; continue; }
-    t.m.visible = b > a; const mid = (a + b) / 2; t.m.position.copy(t.o).addScaledVector(t.d, mid); t.m.lookAt(t.m.position.clone().add(t.d)); t.m.scale.set(.012, .012, b - a);
+    t.m.visible = b > a; const mid = (a + b) / 2; t.m.position.copy(t.o).addScaledVector(t.d, mid); t.m.lookAt(_tv.copy(t.m.position).add(t.d)); t.m.scale.set(.012, .012, b - a);
   }
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; toastT = 1.4; }
@@ -1668,7 +1678,7 @@ function pOverlap(b) { return P.pos[0] + PR > b.min[0] && P.pos[0] - PR < b.max[
 function overlapsAny() { for (const b of nearSolids(P.pos[0] - 1, P.pos[2] - 1, P.pos[0] + 1, P.pos[2] + 1, NEAR)) if (pOverlap(b)) return true; return false; }
 function moveAxis(ax, d) {
   P.pos[ax] += d; let hit = false;
-  const near = nearSolids(P.pos[0] - 1, P.pos[2] - 1, P.pos[0] + 1, P.pos[2] + 1, []);
+  const near = nearSolids(P.pos[0] - 1, P.pos[2] - 1, P.pos[0] + 1, P.pos[2] + 1, _near2).slice();
   for (const b of near) {
     if (!pOverlap(b)) continue;
     if (ax !== 1 && b.max[1] - P.pos[1] <= .46 && P.vel[1] <= .1) {   // 自动上台阶 / 人行道
@@ -1700,7 +1710,12 @@ function updatePlayer(dt) {
   }
   const l = Math.max(1, Math.hypot(f, s)); f /= l; s /= l;   // 摇杆推一半就走一半速度
   const sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
-  const maxV = (P.crouch ? 1.9 : (keys.ShiftLeft || keys.ShiftRight) ? 2.4 : 5.2) * W[P.wi].def.speed;
+  // 按住 Shift 向前冲刺；Alt 静步；手机把摇杆推到底就冲刺
+  const quiet = keys.AltLeft || keys.AltRight;
+  P.sprint = ctrl && !P.crouch && !quiet && P.reloadT <= 0 && f > .5 && (keys.ShiftLeft || keys.ShiftRight || TOUCH.run);
+  const maxV = (P.crouch ? 1.9 : quiet ? 2.4 : P.sprint ? 8 : 5.2) * W[P.wi].def.speed;
+  P.sprintK = (P.sprintK || 0) + ((P.sprint ? 1 : 0) - (P.sprintK || 0)) * Math.min(1, dt * 8);
+  { const fov = 74 + 6 * P.sprintK; if (Math.abs(camera.fov - fov) > .01) { camera.fov = fov; camera.updateProjectionMatrix(); } }
   const wx = (-sy * f + cy * s) * maxV, wz = (-cy * f - sy * s) * maxV;
   if (P.onGround || f || s) { const k = 1 - Math.exp(-(P.onGround ? 13 : 2.2) * dt); P.vel[0] += (wx - P.vel[0]) * k; P.vel[2] += (wz - P.vel[2]) * k; }
   if (ctrl && keys.Space && P.onGround) { P.vel[1] = 6.6; P.onGround = false; }
@@ -1732,7 +1747,7 @@ function updatePlayer(dt) {
 }
 function curSpread() {
   const d = W[P.wi].def, sp = Math.min(1, Math.hypot(P.vel[0], P.vel[2]) / 4.6);
-  let s = d.spread + d.moveSpread * sp * sp + (P.onGround ? 0 : d.airSpread) + Math.min(P.burst, 10) * d.burstSpread;
+  let s = d.spread + d.moveSpread * sp * sp + (P.onGround ? 0 : d.airSpread) + Math.min(P.burst, 10) * d.burstSpread + d.moveSpread * 1.5 * (P.sprintK || 0);   // 冲刺时开枪很不准
   return P.crouch ? s * .7 : s;
 }
 function fire() {
@@ -1858,7 +1873,8 @@ function updateEnemy(e, dt) {
 // 把敌人状态摆到模型上：走路、瞄准俯仰、IK 握枪、倒地、受击闪红
 const _S = new THREE.Vector3(), _T = new THREE.Vector3(), _poleR = new THREE.Vector3(), _poleL = new THREE.Vector3();
 function poseEnemy(e) {
-  const M = e.mdl, r = M.root; r.position.set(e.x, e.y, e.z); r.rotation.order = 'YXZ'; r.rotation.y = e.yaw;
+  const M = e.mdl, r = M.root;
+  const near = Math.hypot(e.x - P.pos[0], e.z - P.pos[2]) < 60; if (near !== M.shadowOn) { M.shadowOn = near; for (const o of M.shadowParts) o.castShadow = near; } r.position.set(e.x, e.y, e.z); r.rotation.order = 'YXZ'; r.rotation.y = e.yaw;
   const ph = e.walkPhase, a = e.moveAmt, combat = e.state === 'combat';
   let pitch = e.pitch;
   if (!e.alive) { const k = Math.min(e.deathT / .5, 1), kk = k * k; r.position.y = e.y + .14 * kk; r.rotation.x = kk * Math.PI / 2 * e.fallSign; pitch = -.9 * kk; }
@@ -1909,10 +1925,12 @@ if (!BIG) { $('msub').textContent = 'YARD BREACH · 1 号货场'; $('mbrief').te
 for (const b of $('maps').children) b.classList.toggle('on', b.dataset.m === MAP);
 $('maps').addEventListener('click', e => { const m = e.target.dataset.m; if (!m || m === MAP) return; const q = new URLSearchParams(location.search); if (m === 'tsq') q.delete('map'); else q.set('map', m); location.search = q.toString(); });
 $('diff').addEventListener('click', e => { const d = e.target.dataset.d; if (d === undefined) return; DIFF = DIFFS[+d]; for (const b of $('diff').children) b.classList.toggle('on', b === e.target); diffHint(); resetGame(); });
+for (const b of $('qual').querySelectorAll('button')) b.classList.toggle('on', b.dataset.q === QUALITY);
+$('qual').addEventListener('click', e => { const q = e.target.dataset.q; if (!q || q === QUALITY) return; try { localStorage.setItem('strike.quality', q); } catch (_) { } const u = new URLSearchParams(location.search); u.delete('q'); u.delete('hq'); u.delete('low'); location.search = u.toString() || '?'; });
 function diffHint() { $('dhint').textContent = DIFF.regen ? '简单：受到的伤害只有普通的五分之一，脱离交火 3 秒后自动回血，小地图显示全部敌人' : DIFF.name === '困难' ? '困难：敌人更多、反应更快、枪更准' : '普通：小地图只显示开过枪或被你看见的敌人'; }
 diffHint();
 addEventListener('keydown', e => {
-  if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return; keys[e.code] = true;
   if (e.code === 'Escape' && NOLOCK) { if (state === 'playing') pause(); return; }
   if (state !== 'playing') return;
@@ -1954,7 +1972,8 @@ document.addEventListener('mousemove', e => {
   const move = (e) => {
     if (e.pointerId === joyId) {
       let dx = e.clientX - jx, dy = e.clientY - jy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; }
-      knob.style.transform = `translate(${dx}px,${dy}px)`; TOUCH.s = dx / R; TOUCH.f = -dy / R; return;
+      knob.style.transform = `translate(${dx}px,${dy}px)`; TOUCH.s = dx / R; TOUCH.f = -dy / R;
+      TOUCH.run = l > R * 1.15 && dy < 0; joy.classList.toggle('run', TOUCH.run); return;   // 手指拖出摇杆外圈并朝前，就冲刺
     }
     const q = look.get(e.pointerId); if (!q || state !== 'playing' || !P.alive) return;
     const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
@@ -1962,7 +1981,7 @@ document.addEventListener('mousemove', e => {
     P.swayX = clamp(P.swayX - dx * .0002, -.02, .02); P.swayY = clamp(P.swayY + dy * .0002, -.02, .02);
   };
   const up = (e) => {
-    if (e.pointerId === joyId) { joyId = null; TOUCH.f = TOUCH.s = 0; joy.style.display = 'none'; }
+    if (e.pointerId === joyId) { joyId = null; TOUCH.f = TOUCH.s = 0; TOUCH.run = false; joy.classList.remove('run'); joy.style.display = 'none'; }
     look.delete(e.pointerId);
     if (fireIds.delete(e.pointerId) && !fireIds.size) { mouseDown = false; $('tfire').classList.remove('on'); $('tfire2').classList.remove('on'); }
     const j = $('tjump'); if (j.dataset.pid == e.pointerId) { keys.Space = false; j.dataset.pid = ''; }
@@ -1993,17 +2012,18 @@ function poseViewmodel() {
 /* ============================== 渲染 ============================== */
 let camEye = [0, 0, 0];
 // 按帧率自动降级：连续 3 秒低于 40 帧就降一档分辨率（最多降到 60%），手机上也降一档阴影距离
-let DYNRES = 1, fpsAcc = 0, fpsN = 0, fpsT = 0;
+let DYNRES = 1, fpsAcc = 0, fpsN = 0, fpsT = 0, goodT = 0;
 function autoQuality(dt) {
   if (state !== 'playing') { fpsAcc = fpsN = fpsT = 0; return; }
   fpsAcc += dt; fpsN++; fpsT += dt;
-  if (fpsT < 3) return;
+  if (fpsT < 4) return;
   const fps = fpsN / fpsAcc; fpsAcc = fpsN = fpsT = 0;
-  if (fps < 40 && DYNRES > .6) { DYNRES = Math.max(.6, DYNRES - .15); if (LOWQ && csm.maxFar > 110) { csm.maxFar -= 40; csm.updateFrustums(); } }
-  else if (fps > 57 && DYNRES < 1) DYNRES = Math.min(1, DYNRES + .1);
+  if (fps < 45 && DYNRES > .6) { DYNRES = Math.max(.6, DYNRES - .1); goodT = 0; }
+  else if (fps > 58) { goodT += 4; if (goodT >= 20 && DYNRES < 1) { DYNRES = Math.min(1, DYNRES + .1); goodT = 0; } }   // 连续 20 秒很流畅才升回一档
+  else goodT = 0;
 }
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, LOWQ ? 1.5 : 1.75) * DYNRES, w = innerWidth, h = innerHeight;
+  const dpr = Math.min(devicePixelRatio || 1, ULTRA ? 1.75 : 1.5) * DYNRES, w = innerWidth, h = innerHeight;
   if (resize.w !== w || resize.h !== h || resize.d !== dpr) { resize.w = w; resize.h = h; resize.d = dpr; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); camera.aspect = vmCam.aspect = w / h; camera.updateProjectionMatrix(); vmCam.updateProjectionMatrix(); csm.updateFrustums(); }
 }
 function render(dt) {
@@ -2029,7 +2049,9 @@ function render(dt) {
   stepParticles(dt); stepTracers(dt);
   for (const t of TICKERS) t.offset.x += dt * .05;
   for (const s of SCREENS) { s.next -= dt; if (s.next <= 0) { s.next = 6 + Math.random() * 10; s.tile = (s.tile + 1 + (Math.random() * 15 | 0)) % 16; setTile(s); } }
-  render.n = (render.n || 0) + 1; if (render.n % 2 === 0 || state === 'menu') renderer.shadowMap.needsUpdate = true;
+  // 近处一级每帧刷新；中间一级隔帧；最远一级每 4 帧，并且和中间一级错开，避免某一帧特别重
+  const fn = render.n = (render.n || 0) + 1, L = csm.lights;
+  L[0].shadow.needsUpdate = true; if (L[1]) L[1].shadow.needsUpdate = fn % 2 === 1; if (L[2]) L[2].shadow.needsUpdate = fn % 4 === 2;
   composer.render(dt);
 }
 
