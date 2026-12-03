@@ -9,7 +9,7 @@
 zGames/
 ├── g/
 │   ├── index.html     # 游戏列表页 → zzn.im/g/
-│   ├── strike.htm     # 第一人称射击 → zzn.im/g/strike
+│   ├── strike.htm     # 第一人称射击 → zzn.im/g/strike（默认 1:1 时代广场，three.js 渲染；?map=yard 是货场）
 │   └── tenka.htm      # 战国策略   → zzn.im/g/tenka
 ├── vercel.json        # 静态部署 + 去掉 .htm 的 rewrite
 └── AGENTS.md          # 给 AI 代理的约定
