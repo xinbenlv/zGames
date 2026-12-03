@@ -138,7 +138,8 @@ body.touch h1{font-size:40px} body.touch .box{width:min(560px,94vw)} body.touch 
     <div class="sub" id="msub">TIMES SQUARE · 纽约时代广场</div>
     <div class="brief" id="mbrief">肃清时代广场上的全部武装分子。限时 5 分钟，阵亡即失败。</div>
     <div class="diff" id="maps"><button data-m="tsq">时代广场</button><button data-m="yard">1 号货场</button></div>
-    <div class="diff" id="diff"><button data-d="0">简单</button><button data-d="1" class="on">普通</button><button data-d="2">困难</button></div>
+    <div class="diff" id="diff" style="margin-bottom:8px"><button data-d="0">简单</button><button data-d="1" class="on">普通</button><button data-d="2">困难</button></div>
+    <div class="sub" id="dhint" style="margin:0 0 16px;letter-spacing:1px"></div>
     <button class="go" id="start" disabled>开始行动</button>
     <div id="loading" class="sub">正在生成城市…</div>
     <div class="sub" id="thelp">左手拖动摇杆移动 · 右手滑动屏幕瞄准 · 按住红色按钮开火</div>
@@ -1554,10 +1555,10 @@ const SND = {
 /* ============================== 游戏状态 ============================== */
 const BIG = MAP !== 'yard';
 const DIFFS = BIG ? [
-  { name: '简单', n: 8, react: .85, sigma: .03, track: 6, dmg: .7 },
+  { name: '简单', n: 8, react: .85, sigma: .03, track: 6, dmg: .2, regen: 1, radarAll: 1 },
   { name: '普通', n: 12, react: .5, sigma: .02, track: 9, dmg: 1 },
   { name: '困难', n: 16, react: .3, sigma: .014, track: 12, dmg: 1.2 }] : [
-  { name: '简单', n: 4, react: .85, sigma: .05, track: 6, dmg: .7 },
+  { name: '简单', n: 4, react: .85, sigma: .05, track: 6, dmg: .2, regen: 1, radarAll: 1 },
   { name: '普通', n: 6, react: .5, sigma: .034, track: 9, dmg: 1 },
   { name: '困难', n: 8, react: .3, sigma: .024, track: 12, dmg: 1.2 }];
 let DIFF = DIFFS[1];
@@ -1725,6 +1726,8 @@ function updatePlayer(dt) {
   if (pressT <= 0) fireTap = false;
   const since = time - P.lastShot, dk = Math.exp(-(since > .14 ? 8 : 1.5) * dt); P.rPitch *= dk; P.rYaw *= dk; if (since > .32) P.burst = 0;
   P.vmKick *= Math.exp(-14 * dt); P.flashT -= dt; P.swayX *= Math.exp(-9 * dt); P.swayY *= Math.exp(-9 * dt);
+  // 简单模式：3 秒没挨打就每秒回 8 点血
+  if (DIFF.regen && P.alive && time - (P.lastHurt || -9) > 3 && P.hp < 100) P.hp = Math.min(100, P.hp + 8 * dt);
   const inShade = raycastWorld([P.pos[0], P.pos[1] + P.eye, P.pos[2]], SUN, 300) ? 0 : 1; P.shade += (inShade - P.shade) * Math.min(1, dt * 6);
 }
 function curSpread() {
@@ -1752,7 +1755,7 @@ function fire() {
 function damagePlayer(dmg, fx, fz) {
   if (!P.alive || state !== 'playing') return;
   let hd = dmg; if (P.armor > 0) { const ab = Math.min(P.armor, dmg * .5); P.armor -= ab; hd -= ab; }
-  P.hp -= hd; hurtV = Math.min(1, hurtV + .4); SND.hurt(); P.rPitch += rand(.004, .012); P.rYaw += rand(-.01, .01);
+  P.hp -= hd; P.lastHurt = time; hurtV = Math.min(1, hurtV + .4); SND.hurt(); P.rPitch += rand(.004, .012); P.rYaw += rand(-.01, .01);
   const dx = fx - P.pos[0], dz = fz - P.pos[2], cy = Math.cos(P.yaw), sy = Math.sin(P.yaw);
   $('dir').style.transform = `rotate(${Math.atan2(dx * cy - dz * sy, -dx * sy - dz * cy)}rad)`; dirV = 1;
   if (P.hp <= 0) { P.hp = 0; P.alive = false; P.deathT = 0; feed('<i>武装分子</i> 击杀了 <b>你</b>', true); endGame(false, '你已阵亡'); }
@@ -1905,7 +1908,9 @@ $('overlay').addEventListener('click', e => { if (state === 'paused') requestPla
 if (!BIG) { $('msub').textContent = 'YARD BREACH · 1 号货场'; $('mbrief').textContent = '肃清货场内的全部武装分子。限时 3 分钟，阵亡即失败。'; }
 for (const b of $('maps').children) b.classList.toggle('on', b.dataset.m === MAP);
 $('maps').addEventListener('click', e => { const m = e.target.dataset.m; if (!m || m === MAP) return; const q = new URLSearchParams(location.search); if (m === 'tsq') q.delete('map'); else q.set('map', m); location.search = q.toString(); });
-$('diff').addEventListener('click', e => { const d = e.target.dataset.d; if (d === undefined) return; DIFF = DIFFS[+d]; for (const b of $('diff').children) b.classList.toggle('on', b === e.target); resetGame(); });
+$('diff').addEventListener('click', e => { const d = e.target.dataset.d; if (d === undefined) return; DIFF = DIFFS[+d]; for (const b of $('diff').children) b.classList.toggle('on', b === e.target); diffHint(); resetGame(); });
+function diffHint() { $('dhint').textContent = DIFF.regen ? '简单：受到的伤害只有普通的五分之一，脱离交火 3 秒后自动回血，小地图显示全部敌人' : DIFF.name === '困难' ? '困难：敌人更多、反应更快、枪更准' : '普通：小地图只显示开过枪或被你看见的敌人'; }
+diffHint();
 addEventListener('keydown', e => {
   if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return; keys[e.code] = true;
@@ -2042,8 +2047,17 @@ function drawRadar() {
   g.fillStyle = 'rgba(215,215,205,.78)';
   for (const p of FOOTPRINTS) { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.fill(); }
   g.fillStyle = 'rgba(170,200,215,.75)'; for (const b of radarProps) g.fillRect(b.min[0], b.min[2], b.max[0] - b.min[0], b.max[2] - b.min[2]);
-  for (const e of enemies) { if (!e.alive || e.spotted <= 0) continue; g.fillStyle = `rgba(255,60,60,${clamp(e.spotted * 2, 0, 1)})`; g.beginPath(); g.arc(e.x, e.z, BIG ? 2.4 : .75, 0, TAU); g.fill(); }
   g.setTransform(1, 0, 0, 1, 0, 0);
+  // 敌人：圈内画红点，圈外在边缘画指向敌人方位的箭头（简单模式显示全部，其余难度只显示暴露过的）
+  for (const e of enemies) {
+    if (!e.alive) continue; const a = DIFF.radarAll ? 1 : clamp(e.spotted * 2, 0, 1); if (a <= 0) continue;
+    const dx = e.x - P.pos[0], dz = e.z - P.pos[2], x = (cy * dx - sy * dz), y = (sy * dx + cy * dz), r = Math.hypot(x, y), R = c - 16;
+    g.fillStyle = `rgba(255,60,60,${a})`;
+    if (r < R) { g.beginPath(); g.arc(c + x, c + y, 7, 0, TAU); g.fill(); continue; }
+    const ang = Math.atan2(y, x), ex = c + Math.cos(ang) * R, ey = c + Math.sin(ang) * R;
+    g.save(); g.translate(ex, ey); g.rotate(ang); g.beginPath(); g.moveTo(12, 0); g.lineTo(-7, -9); g.lineTo(-3, 0); g.lineTo(-7, 9); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 1.5; g.stroke(); g.restore();
+  }
   g.fillStyle = 'rgba(255,255,255,.1)'; g.beginPath(); g.moveTo(c, c); g.arc(c, c, c, -Math.PI / 2 - .78, -Math.PI / 2 + .78); g.fill();
   g.fillStyle = '#7dffa0'; g.beginPath(); g.moveTo(c, c - 11); g.lineTo(c + 7, c + 8); g.lineTo(c, c + 4); g.lineTo(c - 7, c + 8); g.fill(); g.restore();
 }
